@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Minecraft Texture Pack Netherite &lt;&gt; Diamond Swapper</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            padding: 20px;
+            min-height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: #f4f4f9;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            color: #333;
+            box-sizing: border-box;
+        }
+
+        .container {
+            width: 100%;
+            max-width: 700px;
+            padding: 50px;
+            background: #ffffff;
+            border-radius: 12px;
+            box-shadow: 0 10px 25px rgba(0, 0, 0, 0.08);
+        }
+
+        h1 {
+            text-align: center;
+            font-size: 2.2rem;
+            margin: 0 0 40px 0;
+            color: #2c3e50;
+            font-weight: 700;
+        }
+
+        .input-group {
+            margin-bottom: 30px;
+        }
+
+        label {
+            display: block;
+            margin-bottom: 12px;
+            font-weight: 600;
+            font-size: 1.2rem;
+            color: #34495e;
+        }
+
+        input[type="file"] {
+            width: 100%;
+            padding: 14px;
+            background: #f8f9fa;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            box-sizing: border-box;
+            font-size: 1rem;
+            color: #555;
+            transition: border-color 0.2s;
+        }
+
+        input[type="file"]:hover {
+            border-color: #3498db;
+        }
+
+        button {
+            width: 100%;
+            padding: 18px;
+            background: #3498db;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 1.3rem;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.2s, transform 0.1s;
+            margin-top: 10px;
+        }
+
+        button:hover:not(:disabled) {
+            background: #2980b9;
+        }
+
+        button:active:not(:disabled) {
+            transform: scale(0.98);
+        }
+
+        button:disabled {
+            background: #bdc3c7;
+            cursor: not-allowed;
+        }
+
+        #status {
+            margin-top: 30px;
+            text-align: center;
+            font-size: 1.1rem;
+            color: #555;
+            min-height: 24px;
+            font-weight: 500;
+        }
+
+        .error {
+            color: #e74c3c;
+        }
+    </style>
+</head>
+
+<body>
+
+    <div class="container">
+        <h1>Minecraft Texture Pack Netherite &lt;&gt; Diamond Swapper</h1>
+
+        <div class="input-group">
+            <label for="zipFile">Select Texture Pack (.zip)</label>
+            <input type="file" id="zipFile" accept=".zip">
+        </div>
+
+        <button id="processBtn" disabled>Process & Download</button>
+
+        <div id="status"></div>
+    </div>
+
+    <script>
+        // Each pair is [diamond path, netherite path]. Their contents get swapped.
+        const ITEM_DIR = 'assets/minecraft/textures/item/';
+        const ITEM_NAMES = [
+            'axe', 'boots', 'chestplate', 'helmet', 'hoe', 'horse_armor', 'leggings',
+            'nautilus_armor', 'pickaxe', 'shovel', 'spear', 'spear_in_hand', 'sword'
+        ];
+
+        const PAIRS = [
+            ...ITEM_NAMES.map(name => [`${ITEM_DIR}diamond_${name}.png`, `${ITEM_DIR}netherite_${name}.png`]),
+            [
+                'assets/minecraft/textures/entity/equipment/humanoid/diamond.png',
+                'assets/minecraft/textures/entity/equipment/humanoid/netherite.png'
+            ],
+            [
+                'assets/minecraft/textures/entity/equipment/humanoid_leggings/diamond.png',
+                'assets/minecraft/textures/entity/equipment/humanoid_leggings/netherite.png'
+            ],
+            [
+                'assets/minecraft/textures/entity/equipment/humanoid_baby/diamond.png',
+                'assets/minecraft/textures/entity/equipment/humanoid_baby/netherite.png'
+            ]
+        ];
+
+        // Written into the output zip as pack.mcmeta (the uploaded pack's own pack.mcmeta is never copied).
+        const PACK_MCMETA = `{
+  "pack": {
+    "description": "Netherite <> Diamond Swap",
+    "min_format": 15,
+    "max_format": [
+      2147483647,
+      0
+    ],
+    "pack_format": 15,
+    "supported_formats": [
+      15,
+      2147483647
+    ]
+  }
+}
+`;
+
+        const escapeRegExp = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+        // Finds a file by exact path, or (if the pack is wrapped in a top-level folder) by path suffix.
+        function findFileExact(zip, path) {
+            const exact = zip.file(path);
+            if (exact) return exact;
+            const matches = zip.file(new RegExp('(^|/)' + escapeRegExp(path) + '$'));
+            return matches.length ? matches[0] : null;
+        }
+
+        // Also accepts the misspelled "humanoid_leggins" folder as the source; output always uses "humanoid_leggings".
+        function findFile(zip, path) {
+            return findFileExact(zip, path) ||
+                findFileExact(zip, path.replace('humanoid_leggings', 'humanoid_leggins'));
+        }
+
+        const zipInput = document.getElementById('zipFile');
+        const processBtn = document.getElementById('processBtn');
+        const statusEl = document.getElementById('status');
+
+        zipInput.addEventListener('change', () => {
+            processBtn.disabled = !zipInput.files.length;
+            statusEl.textContent = '';
+            statusEl.className = '';
+        });
+
+        processBtn.addEventListener('click', async () => {
+            const zipFile = zipInput.files[0];
+
+            processBtn.disabled = true;
+            statusEl.className = '';
+
+            try {
+                statusEl.textContent = 'Unpacking ZIP...';
+                const source = await JSZip.loadAsync(zipFile);
+
+                // Brand new zip: nothing from the uploaded pack is carried over except the swapped textures.
+                const output = new JSZip();
+                let written = 0;
+                const missing = [];
+
+                statusEl.textContent = `Swapping ${PAIRS.length} diamond/netherite pairs...`;
+                for (const [diamondPath, netheritePath] of PAIRS) {
+                    const diamondFile = findFile(source, diamondPath);
+                    const netheriteFile = findFile(source, netheritePath);
+
+                    if (!diamondFile) missing.push(diamondPath);
+                    if (!netheriteFile) missing.push(netheritePath);
+
+                    // Netherite texture becomes the diamond one, and vice versa.
+                    if (netheriteFile) {
+                        output.file(diamondPath, await netheriteFile.async('uint8array'));
+                        written++;
+                    }
+                    if (diamondFile) {
+                        output.file(netheritePath, await diamondFile.async('uint8array'));
+                        written++;
+                    }
+                }
+
+                if (written === 0) {
+                    throw new Error('None of the diamond/netherite textures were found in this pack.');
+                }
+
+                output.file('pack.mcmeta', PACK_MCMETA);
+
+                if (missing.length) console.warn('Not found in uploaded pack:', missing);
+
+                statusEl.textContent = 'Repacking ZIP...';
+                const blob = await output.generateAsync({
+                    type: 'blob',
+                    compression: 'DEFLATE',
+                    compressionOptions: { level: 6 }
+                });
+
+                statusEl.textContent = 'Downloading...';
+
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                const originalName = zipFile.name.replace(/\.zip$/i, '');
+                a.download = `${originalName}-swapped.zip`;
+
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+
+                statusEl.textContent = missing.length
+                    ? `Done! Swapped ${written} textures (${missing.length} not found in the pack, see console).`
+                    : `Done! Swapped ${written} textures.`;
+
+                zipInput.value = '';
+                processBtn.disabled = true;
+
+            } catch (err) {
+                statusEl.textContent = 'Error: ' + err.message;
+                statusEl.className = 'error';
+                console.error(err);
+                processBtn.disabled = false;
+            }
+        });
+    </script>
+</body>
+
+</html>
